@@ -20,6 +20,18 @@ keep the notice "© OpenStreetMap contributors" and follow the ODbL.
 Country outlines used to cut the files come from Natural Earth (public domain,
 https://www.naturalearthdata.com). They are not part of the map files.
 
+The topographic map files (the release "topo": topo-*.pmtiles and topo-catalog.json) are
+not OpenStreetMap data. The Norwegian ones are made from Kartverket's open data
+(N50 Kartdata and Turrutebasen / Tur- og friluftsruter):
+
+    © Kartverket
+    https://www.kartverket.no
+
+Kartverket's open data is available under Creative Commons Attribution 4.0 (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+The topographic map files are offered under the same licence. Keep the notice
+"© Kartverket" with them and say that they were changed (converted to vector tiles).
+
 ================================================================================
 2. Everything else in this repository (scripts, workflow, README, countries.json)
 ================================================================================

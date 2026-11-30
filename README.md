@@ -55,3 +55,31 @@ workflow with only that id. A country over 2 GiB at detail 14 (the USA, Canada) 
 | Finland | 993 MB |
 | Denmark | 293 MB |
 | Iceland | 151 MB |
+
+## Topographic maps
+
+Topographic map files for MyCompass's **Navigate** (not base maps): contour lines, forest, marsh, lakes, streams, paths and marked
+trails with their names, summit heights and place names, made from a country's open mapping-agency data. They are listed in
+their own release, **`topo`** (never marked "latest"), with its own list:
+
+- The list: `https://github.com/SkinnyVanilly/CompassMaps/releases/download/topo/topo-catalog.json` (as `catalog.json`, each entry
+  also with `"kind": "topo"` and `attribution`; ids start with `topo-`).
+- CompassBridge downloads them into the folder's `topo/` with `topo/topo.json`, never into `maps/`.
+- Layers (PMTiles v3, vector tiles, detail 9-14): `land`, `contour`, `water`, `road`, `path`, `trail`, `building`, `peak`, `name`
+  (fields: CompassBridge's `docs/compass-daily-format.md`, "Topographic maps").
+
+| What | |
+|---|---|
+| `topo.json` | The regions to build (id, name, source, area, code) |
+| `scripts/topo/make-topo-no.sh` | One Norwegian county or municipality from Kartverket's N50 Kartdata and Turrutebasen (Geonorge's download API, no account) |
+| `scripts/topo/join-names.py` | Joins N50's names split over lines ("Angstaur-" / "veggen") |
+| `scripts/topo/build-topo.sh` | Builds the regions and publishes them in the release `topo` with `topo-catalog.json` |
+| `.github/workflows/build-topo.yml` | Runs it on GitHub (GDAL and tippecanoe from Ubuntu), every third month and on demand |
+
+Map data © Kartverket (CC BY 4.0). Locally: `bash scripts/topo/make-topo-no.sh fylke 55 troms.pmtiles` (needs `ogr2ogr`,
+`tippecanoe`, `python3`, `unzip`).
+
+| Region | Size | Built in |
+|---|---|---|
+| Troms county (fylke 55), N50 of 2026-11-30 | 215 MB | about 4 minutes |
+| (Tromsø municipality alone) | 27 MB | |
