@@ -80,12 +80,17 @@ W_ZOOM=$(python3 -c 'import json; print(json.load(open("countries.json"))["world
 if wanted world; then build_one world "World backdrop" "$W_FILE" "$W_ZOOM" '[-180,-85.05,180,85.05]'; fi
 
 # Countries
-python3 -c 'import json; [print(c["id"], c["ne"], c["maxzoom"], c["name"]) for c in json.load(open("countries.json"))["countries"]]' |
-while read -r id ne mz name; do
+python3 -c 'import json; [print(c["id"], c["ne"], c["maxzoom"], c.get("split", 1), c["name"]) for c in json.load(open("countries.json"))["countries"]]' |
+while read -r id ne mz split name; do
   wanted "$id" || continue
-  region="$WORK/regions/$id.geojson"
-  bounds=$(python3 scripts/make-region.py "$WORK/ne.geojson" "$ne" "$region" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
-  NE="$ne" build_one "$id" "$name" "$id.pmtiles" "$mz" "$bounds" --region="$region"
+  # a country over GitHub's 2 GiB a file is made in parts (countries.json "split"): <id>-1 … <id>-n, each a band of latitude
+  for part in $(seq 1 "$split"); do
+    pid="$id"; pname="$name"
+    if [ "$split" -gt 1 ]; then pid="$id-$part"; pname="$name (part $part of $split)"; fi
+    region="$WORK/regions/$pid.geojson"
+    bounds=$(python3 scripts/make-region.py "$WORK/ne.geojson" "$ne" "$region" 5 "$part" "$split" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
+    NE="$ne" build_one "$pid" "$pname" "$pid.pmtiles" "$mz" "$bounds" --region="$region"
+  done
 done
 
 [ "$DRY_RUN" = 1 ] && exit 0
