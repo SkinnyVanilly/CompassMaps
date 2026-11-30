@@ -60,12 +60,14 @@ build_one() {
   sha=$(sha256sum "$out" | cut -d' ' -f1)
   gh release upload "$TAG" "$out" --repo "$REPO" --clobber
   rm -f "$out"
-  python3 - "$id" "$name" "$file" "$maxzoom" "$bounds" "$bytes" "$sha" "$DATA_DATE" "$REPO" "$TAG" >> "$ENTRIES" <<'PY'
+  python3 - "$id" "$name" "$file" "$maxzoom" "$bounds" "$bytes" "$sha" "$DATA_DATE" "$REPO" "$TAG" "${NE:-}" >> "$ENTRIES" <<'PY'
 import json, sys
-i, name, file, mz, bounds, size, sha, date, repo, tag = sys.argv[1:]
-print(json.dumps({"id": i, "name": name, "file": file, "maxzoom": int(mz), "bounds": json.loads(bounds),
-                  "bytes": int(size), "sha256": sha, "dataDate": date,
-                  "url": f"https://github.com/{repo}/releases/download/{tag}/{file}"}))
+i, name, file, mz, bounds, size, sha, date, repo, tag, ne = sys.argv[1:]
+e = {"id": i, "name": name, "file": file, "maxzoom": int(mz), "bounds": json.loads(bounds),
+     "bytes": int(size), "sha256": sha, "dataDate": date,
+     "url": f"https://github.com/{repo}/releases/download/{tag}/{file}"}
+if ne: e["ne"] = ne  # the country's Natural Earth code (ADM0_A3): CompassBridge matches a chosen country to this file by it
+print(json.dumps(e))
 PY
   echo "::endgroup::"
 }
@@ -83,7 +85,7 @@ while read -r id ne mz name; do
   wanted "$id" || continue
   region="$WORK/regions/$id.geojson"
   bounds=$(python3 scripts/make-region.py "$WORK/ne.geojson" "$ne" "$region" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
-  build_one "$id" "$name" "$id.pmtiles" "$mz" "$bounds" --region="$region"
+  NE="$ne" build_one "$id" "$name" "$id.pmtiles" "$mz" "$bounds" --region="$region"
 done
 
 [ "$DRY_RUN" = 1 ] && exit 0
