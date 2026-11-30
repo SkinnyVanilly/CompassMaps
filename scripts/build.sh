@@ -60,12 +60,14 @@ build_one() {
   sha=$(sha256sum "$out" | cut -d' ' -f1)
   gh release upload "$TAG" "$out" --repo "$REPO" --clobber
   rm -f "$out"
-  python3 - "$id" "$name" "$file" "$maxzoom" "$bounds" "$bytes" "$sha" "$DATA_DATE" "$REPO" "$TAG" >> "$ENTRIES" <<'PY'
+  python3 - "$id" "$name" "$file" "$maxzoom" "$bounds" "$bytes" "$sha" "$DATA_DATE" "$REPO" "$TAG" "${NE:-}" >> "$ENTRIES" <<'PY'
 import json, sys
-i, name, file, mz, bounds, size, sha, date, repo, tag = sys.argv[1:]
-print(json.dumps({"id": i, "name": name, "file": file, "maxzoom": int(mz), "bounds": json.loads(bounds),
-                  "bytes": int(size), "sha256": sha, "dataDate": date,
-                  "url": f"https://github.com/{repo}/releases/download/{tag}/{file}"}))
+i, name, file, mz, bounds, size, sha, date, repo, tag, ne = sys.argv[1:]
+e = {"id": i, "name": name, "file": file, "maxzoom": int(mz), "bounds": json.loads(bounds),
+     "bytes": int(size), "sha256": sha, "dataDate": date,
+     "url": f"https://github.com/{repo}/releases/download/{tag}/{file}"}
+if ne: e["ne"] = ne  # the country's Natural Earth code (ADM0_A3): CompassBridge matches a chosen country to this file by it
+print(json.dumps(e))
 PY
   echo "::endgroup::"
 }
@@ -78,12 +80,17 @@ W_ZOOM=$(python3 -c 'import json; print(json.load(open("countries.json"))["world
 if wanted world; then build_one world "World backdrop" "$W_FILE" "$W_ZOOM" '[-180,-85.05,180,85.05]'; fi
 
 # Countries
-python3 -c 'import json; [print(c["id"], c["ne"], c["maxzoom"], c["name"]) for c in json.load(open("countries.json"))["countries"]]' |
-while read -r id ne mz name; do
+python3 -c 'import json; [print(c["id"], c["ne"], c["maxzoom"], c.get("split", 1), c["name"]) for c in json.load(open("countries.json"))["countries"]]' |
+while read -r id ne mz split name; do
   wanted "$id" || continue
-  region="$WORK/regions/$id.geojson"
-  bounds=$(python3 scripts/make-region.py "$WORK/ne.geojson" "$ne" "$region" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
-  build_one "$id" "$name" "$id.pmtiles" "$mz" "$bounds" --region="$region"
+  # a country over GitHub's 2 GiB a file is made in parts (countries.json "split"): <id>-1 … <id>-n, each a band of latitude
+  for part in $(seq 1 "$split"); do
+    pid="$id"; pname="$name"
+    if [ "$split" -gt 1 ]; then pid="$id-$part"; pname="$name (part $part of $split)"; fi
+    region="$WORK/regions/$pid.geojson"
+    bounds=$(python3 scripts/make-region.py "$WORK/ne.geojson" "$ne" "$region" 5 "$part" "$split" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
+    NE="$ne" build_one "$pid" "$pname" "$pid.pmtiles" "$mz" "$bounds" --region="$region"
+  done
 done
 
 [ "$DRY_RUN" = 1 ] && exit 0

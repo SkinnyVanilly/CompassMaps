@@ -43,7 +43,15 @@ REPO=SkinnyVanilly/CompassMaps ONLY="no" bash scripts/build.sh   # build and upl
 ## Adding a country
 
 Add a line to `countries.json` with its Natural Earth code (`ADM0_A3`, e.g. `DEU` for Germany) and run the
-workflow with only that id. A country over 2 GiB at detail 14 (the USA, Canada) has to be split into parts first.
+workflow with only that id. A country over 2 GiB at detail 14 gets `"split": 2` (or more): it is made in parts, bands of
+latitude over its largest landmass (`de-1`, `de-2`; the first and last band reach to the poles, so overseas parts are
+in one of them; neighbouring parts overlap by 2 km). Each catalog entry says its country (`ne`), so CompassBridge downloads
+every part of a country it is asked for, and cuts a country that is not here straight from Protomaps' world build.
+
+**Europe** (session 104 of MyCompass): 49 countries, about 29 GB in all, measured from the world build of 2026-11-30:
+Germany 2.7 GB and France 2.7 GB in two parts each (1.5 + 1.2 and 1.4 + 1.3 GB), Poland 1.5, Sweden 1.6, Italy 1.4, the
+United Kingdom 1.3, Spain 1.2, Ukraine 1.1 GB, the rest under 1 GB. Russia is left out for now: even as one country it is far
+over the limit and needs many parts.
 
 ## Sizes (OpenStreetMap data of 2026-11-07)
 
