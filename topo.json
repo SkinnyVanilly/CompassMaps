@@ -1,7 +1,0 @@
-{
-  "note": "Topographic map files built by .github/workflows/build-topo.yml (scripts/topo/build-topo.sh) and published in the release 'topo' with topo-catalog.json. Drawn by MyCompass's Navigate only (not base maps). 'source' says whose open data; for Kartverket 'area' is fylke or kommune and 'code' its number.",
-  "regions": [
-    { "id": "topo-no-55-troms", "name": "Troms (topographic)", "source": "kartverket", "area": "fylke", "code": "55", "maxzoom": 14,
-      "attribution": "© Kartverket (CC BY 4.0)" }
-  ]
-}
