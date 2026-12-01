@@ -1,6 +1,11 @@
-"""Write one country's outline, widened a little, as a GeoJSON region for `pmtiles extract --region`.
+"""Write one country's (or one state's / province's) outline, widened a little, as a GeoJSON region for `pmtiles extract --region`.
 
 Usage: python3 make-region.py <natural-earth-countries.geojson> <ADM0_A3> <out.geojson> [margin_km] [part parts]
+       python3 make-region.py <natural-earth-states-provinces.geojson> <ISO 3166-2, e.g. US-CA> <out.geojson> [margin_km] [part parts]
+
+A code with a dash (US-CA, CA-ON) is a state or province: its outline comes from Natural Earth's admin-1 file
+(ne_10m_admin_1_states_provinces), matched by `iso_3166_2`. Neighbouring states overlap by twice the margin, so a path on a
+state line is in both files.
 
 The outline comes from Natural Earth (public domain). It is widened by margin_km (default 5) so paths and
 coast near the border are not cut off, then simplified to keep the file small.
@@ -23,13 +28,20 @@ part, nparts = (int(sys.argv[5]), int(sys.argv[6])) if len(sys.argv) > 6 else (1
 with open(src, encoding="utf-8") as f:
     data = json.load(f)
 
-parts = [shape(ft["geometry"]) for ft in data["features"] if ft["properties"].get("ADM0_A3") == code]
+key = "iso_3166_2" if "-" in code else "ADM0_A3"
+parts = [shape(ft["geometry"]) for ft in data["features"] if ft["properties"].get(key) == code]
 if not parts:
-    sys.exit(f"no country with ADM0_A3 = {code} in {src}")
+    sys.exit(f"nothing with {key} = {code} in {src}")
 
 geom = unary_union(parts)
 deg = margin_km / 111.0  # about 111 km per degree; wide enough for a margin, also in the north
 geom = geom.buffer(deg, resolution=4).simplify(deg / 4)
+
+# Across the date line (Alaska's last Aleutian islands): only the side with the most land, so the file's box is not the whole globe
+minx, _, maxx, _ = geom.bounds
+if maxx - minx > 180:
+    west, east = geom.intersection(box(-180, -90, 0, 90)), geom.intersection(box(0, -90, 180, 90))
+    geom = west if west.area >= east.area else east
 
 if nparts > 1:
     polys = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
@@ -43,7 +55,7 @@ if nparts > 1:
         sys.exit(f"part {part} of {nparts} of {code} is empty")
 
 with open(out, "w", encoding="utf-8") as f:
-    json.dump({"type": "Feature", "properties": {"ADM0_A3": code}, "geometry": mapping(geom)}, f)
+    json.dump({"type": "Feature", "properties": {key: code}, "geometry": mapping(geom)}, f)
 
 minx, miny, maxx, maxy = geom.bounds
 print(json.dumps({"bounds": [round(minx, 4), round(miny, 4), round(maxx, 4), round(maxy, 4)]}))
