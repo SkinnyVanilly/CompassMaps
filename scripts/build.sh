@@ -11,6 +11,7 @@ ONLY="${ONLY:-}"
 DRY_RUN="${DRY_RUN:-0}"
 WORK="${WORK:-$PWD/work}"
 NE_URL="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_countries.geojson"
+NE1_URL="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_1_states_provinces.geojson"
 MAX_ASSET=$((2 * 1024 * 1024 * 1024 - 1)) # GitHub release files must be under 2 GiB
 
 mkdir -p "$WORK/regions" "$WORK/out"
@@ -25,6 +26,10 @@ TAG="maps-${DATA_DATE}"
 echo "Source: $SRC  ->  release $TAG"
 
 [ -f "$WORK/ne.geojson" ] || curl -fsSL -o "$WORK/ne.geojson" "$NE_URL"
+# states and provinces (the USA and Canada are made one state / province a file), fetched only when one is wanted
+if ONLY="$ONLY" python3 -c 'import json,os,sys; o=os.environ.get("ONLY","").split(); sys.exit(0 if any(c.get("adm1") and (not o or c["id"] in o) for c in json.load(open("countries.json"))["countries"]) else 1)'; then
+  [ -f "$WORK/ne1.geojson" ] || curl -fsSL -o "$WORK/ne1.geojson" "$NE1_URL"
+fi
 
 ENTRIES="$WORK/entries.jsonl"; : > "$ENTRIES"
 
@@ -34,6 +39,10 @@ if [ "$DRY_RUN" != 1 ]; then
     rm -rf "$WORK/prev"; mkdir -p "$WORK/prev"
     gh release download "$TAG" --repo "$REPO" --pattern catalog.json --dir "$WORK/prev" 2>/dev/null || true
   else
+    # a new release: the files of the latest one stay in the list (a run that builds only some files must not drop the others;
+    # their entries keep their own url and dataDate) until a later run makes them anew
+    mkdir -p "$WORK/prev"
+    gh release download --repo "$REPO" --pattern catalog.json --dir "$WORK/prev" 2>/dev/null || true
     gh release create "$TAG" --repo "$REPO" --title "Maps from OpenStreetMap data of $DATA_DATE" \
       --notes "Offline map files for My Training Compass. Map data © OpenStreetMap contributors (ODbL), built with Protomaps. See LICENSE." \
       --draft
@@ -60,14 +69,16 @@ build_one() {
   sha=$(sha256sum "$out" | cut -d' ' -f1)
   gh release upload "$TAG" "$out" --repo "$REPO" --clobber
   rm -f "$out"
-  python3 - "$id" "$name" "$file" "$maxzoom" "$bounds" "$bytes" "$sha" "$DATA_DATE" "$REPO" "$TAG" "${NE:-}" >> "$ENTRIES" <<'PY'
+  python3 - "$id" "$name" "$file" "$maxzoom" "$bounds" "$bytes" "$sha" "$DATA_DATE" "$REPO" "$TAG" "${NE:-}" "${ADM1:-}" "${AREA:-}" >> "$ENTRIES" <<'PY'
 import json, sys
-i, name, file, mz, bounds, size, sha, date, repo, tag, ne = sys.argv[1:]
+i, name, file, mz, bounds, size, sha, date, repo, tag, ne, adm1, area = sys.argv[1:]
 e = {"id": i, "name": name, "file": file, "maxzoom": int(mz), "bounds": json.loads(bounds),
      "bytes": int(size), "sha256": sha, "dataDate": date,
      "url": f"https://github.com/{repo}/releases/download/{tag}/{file}"}
 if ne: e["ne"] = ne  # the country's Natural Earth code (ADM0_A3): CompassBridge matches a chosen country to this file by it
-print(json.dumps(e))
+if adm1:             # one state / province of a country made that way (the USA, Canada): CompassBridge lets you pick which
+    e["adm1"] = adm1; e["area"] = area
+print(json.dumps(e, ensure_ascii=False))
 PY
   echo "::endgroup::"
 }
@@ -80,16 +91,20 @@ W_ZOOM=$(python3 -c 'import json; print(json.load(open("countries.json"))["world
 if wanted world; then build_one world "World backdrop" "$W_FILE" "$W_ZOOM" '[-180,-85.05,180,85.05]'; fi
 
 # Countries
-python3 -c 'import json; [print(c["id"], c["ne"], c["maxzoom"], c.get("split", 1), c["name"]) for c in json.load(open("countries.json"))["countries"]]' |
-while read -r id ne mz split name; do
+# (tab-separated, as a name has spaces; adm1 and area are "-" for a whole country)
+python3 -c 'import json; [print("\t".join(str(x) for x in (c["id"], c["ne"], c["maxzoom"], c.get("split", 1), c.get("adm1", "-"), c.get("area", "-"), c["name"]))) for c in json.load(open("countries.json"))["countries"]]' |
+while IFS=$'\t' read -r id ne mz split adm1 area name; do
   wanted "$id" || continue
-  # a country over GitHub's 2 GiB a file is made in parts (countries.json "split"): <id>-1 … <id>-n, each a band of latitude
+  # a state or province (the USA, Canada): its own outline, from Natural Earth's admin-1 file
+  src="$WORK/ne.geojson"; code="$ne"
+  if [ "$adm1" != "-" ]; then src="$WORK/ne1.geojson"; code="$adm1"; else adm1=""; area=""; fi
+  # one over GitHub's 2 GiB a file is made in parts (countries.json "split"): <id>-1 … <id>-n, each a band of latitude
   for part in $(seq 1 "$split"); do
     pid="$id"; pname="$name"
     if [ "$split" -gt 1 ]; then pid="$id-$part"; pname="$name (part $part of $split)"; fi
     region="$WORK/regions/$pid.geojson"
-    bounds=$(python3 scripts/make-region.py "$WORK/ne.geojson" "$ne" "$region" 5 "$part" "$split" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
-    NE="$ne" build_one "$pid" "$pname" "$pid.pmtiles" "$mz" "$bounds" --region="$region"
+    bounds=$(python3 scripts/make-region.py "$src" "$code" "$region" 5 "$part" "$split" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["bounds"]))')
+    NE="$ne" ADM1="$adm1" AREA="$area" build_one "$pid" "$pname" "$pid.pmtiles" "$mz" "$bounds" --region="$region"
   done
 done
 

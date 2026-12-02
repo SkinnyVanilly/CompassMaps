@@ -48,6 +48,19 @@ latitude over its largest landmass (`de-1`, `de-2`; the first and last band reac
 in one of them; neighbouring parts overlap by 2 km). Each catalog entry says its country (`ne`), so CompassBridge downloads
 every part of a country it is asked for, and cuts a country that is not here straight from Protomaps' world build.
 
+**A country by state or province** (the USA, Canada): a line with `"adm1"`, the state's ISO 3166-2 code (`US-CA`), and
+`"area"`, its name, is cut by the state's outline from Natural Earth's admin-1 file (`ne_10m_admin_1_states_provinces`), widened 5 km
+(neighbouring states overlap). Its catalog entry keeps the country's `ne` and adds `adm1` and `area`, so CompassBridge offers the
+states of a country to pick from instead of downloading all of them. A state across the date line (Alaska) keeps its main side.
+
+**North America** (session 106 of MyCompass; owner: "the USA and Canada split by state / province, not latitude"): the 50 states and
+the District of Columbia, Canada's 13 provinces and territories, Greenland, Bermuda, Saint Pierre and Miquelon: 68 files, about 17 GB,
+measured from the world build of 2026-12-01. Nunavut is 2.5 GB (mostly sea and ice), so in two parts; the largest after it are Québec
+1.4 GB, Ontario 1.1, British Columbia 0.9, the Northwest Territories 0.8, Florida 0.6, California 0.5 GB.
+
+A run that builds only some files on a newer data date makes a new release: the latest release's other files stay in its catalog (with
+their own url and date) until a run makes them anew.
+
 **Europe** (session 104 of MyCompass): 49 countries, about 29 GB in all, measured from the world build of 2026-11-30:
 Germany 2.7 GB and France 2.7 GB in two parts each (1.5 + 1.2 and 1.4 + 1.3 GB), Poland 1.5, Sweden 1.6, Italy 1.4, the
 United Kingdom 1.3, Spain 1.2, Ukraine 1.1 GB, the rest under 1 GB. Russia is left out for now: even as one country it is far
