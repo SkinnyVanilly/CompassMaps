@@ -14,6 +14,7 @@ Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright
 | `scripts/build.sh` | Builds every file and publishes them as one GitHub Release with a `catalog.json` |
 | `scripts/make-region.py` | A country's outline (Natural Earth), widened 5 km, used to cut the country out |
 | `.github/workflows/build-maps.yml` | Runs the build on GitHub, every third month and on demand |
+| `.github/workflows/build-topo.yml`, `scripts/topo-*.py`, `tools/topo/` | The topographic maps of whole countries (below) |
 
 The map files themselves are not in the repository: they are files of a **Release**
 (e.g. `maps-2026-11-07`), each under GitHub's 2 GiB limit.
@@ -39,6 +40,26 @@ Locally (needs `pmtiles`, Python with `shapely`, and `gh` logged in):
 REPO=SkinnyVanilly/CompassMaps DRY_RUN=1 bash scripts/build.sh   # sizes only
 REPO=SkinnyVanilly/CompassMaps ONLY="no" bash scripts/build.sh   # build and upload Norway
 ```
+
+## Topographic maps (whole countries)
+
+MyCompass session 109, owner: "just have topomaps for whole countries" (Norway: "Kartverket, full"; the others: contour lines,
+"automatic for upcoming countries"). Made by **Build topographic maps** (`.github/workflows/build-topo.yml`), one job a map side by side,
+into a release `topo-<date>` whose `catalog.json` is the latest one plus these:
+
+- **Norway**: Kartverket's full 1:50 000 map (N50 Kartdata and the marked trails, Turrutebasen), one file a county,
+  `topo-no-<county>` (Troms: about 200 MB). © Kartverket (CC BY 4.0).
+- **Every other country in `countries.json`**: its contour lines every 20 m inside its outline (widened 15 km), `topo-contours-<id>`,
+  from Terrain Tiles' heights (about 25-35 m a pixel). Andorra: 6 MB in 15 s. A country added to `countries.json` gets its own
+  automatically: the workflow runs after each **Build map files** and makes the ones the catalog does not have yet.
+- Each entry has `kind: "topo"` and names its country under **`topoNe`** (not `ne`, which marks a street map's file: a CompassBridge
+  before 0.13.0 would take a topographic file for a part of the street map); the USA's and Canada's are by state / province
+  (`adm1`, `area`) and Norway's by county (`area`). CompassBridge 0.13.0's "Maps for MyCompass" card downloads a country's.
+- MyCompass draws them on Navigate over the street map, with its own switch.
+
+The map-making code is CompassBridge's own (`tools/topo/src`, AGPL-3.0, copied unchanged; `tools/topo/sync-from-bridge.sh` copies it
+again after it changes there), so a file made here is the same as one the phone made. Run: Actions → Build topographic maps → Run
+workflow (optionally only some, e.g. `ad no-55`, or only the missing ones). Once a year (20 January) every one is made anew.
 
 ## Adding a country
 

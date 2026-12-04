@@ -1,0 +1,157 @@
+name: Build topographic maps
+
+# Whole countries' topographic maps for MyCompass's Navigate (MyCompass session 109, owner: "just have topomaps for whole countries";
+# Norway: Kartverket's full map, one file a county; every other country in countries.json: its contour lines, automatically, also for
+# a country added later). Made once here, so a phone only downloads them (CompassBridge's "Maps for MyCompass" card).
+# One job a map, side by side; the last job adds them to the latest catalog.json and publishes the release topo-<date>.
+
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Only these, space-separated: country ids (\"se fi\"), \"no\" for all of Norway's counties, \"no-<county>\" for one; empty = all"
+        required: false
+        default: ""
+      missing_only:
+        description: "Only the countries the catalog has no topographic map of yet"
+        type: boolean
+        default: false
+  workflow_run: # after the street maps' build: a country added to countries.json gets its topographic map too
+    workflows: ["Build map files"]
+    types: [completed]
+  schedule:
+    - cron: "41 4 20 1 *" # once a year (20 January): Kartverket's newest data, and every country made anew
+
+permissions:
+  contents: write # create the release and upload its files
+
+concurrency:
+  group: build-maps # one map build at a time (this and the street maps' share the catalog)
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Compile the map maker
+        run: javac -nowarn -d "$RUNNER_TEMP/topo" $(find tools/topo/src -name '*.java') tools/topo/BuildTopo.java
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ONLY: ${{ inputs.only }}
+          MISSING_ONLY: ${{ (github.event_name == 'workflow_run' || inputs.missing_only) && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          java -cp "$RUNNER_TEMP/topo" BuildTopo counties > "$RUNNER_TEMP/counties.jsonl"
+          echo "Norway's counties: $(wc -l < "$RUNNER_TEMP/counties.jsonl")"
+          mkdir -p "$RUNNER_TEMP/latest"
+          gh release download --repo "$REPO" --pattern catalog.json --dir "$RUNNER_TEMP/latest" 2>/dev/null || true
+          python3 scripts/topo-plan.py countries.json "$RUNNER_TEMP/counties.jsonl" "$RUNNER_TEMP/latest/catalog.json" > "$RUNNER_TEMP/matrix.json"
+          count=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["include"]))' "$RUNNER_TEMP/matrix.json")
+          tag="topo-$(date -u +%F)"
+          echo "$count maps to make, release $tag"
+          { echo "matrix=$(cat "$RUNNER_TEMP/matrix.json")"; echo "count=$count"; echo "tag=$tag"; } >> "$GITHUB_OUTPUT"
+          if [ "$count" != 0 ] && ! gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$REPO" --draft --title "Topographic maps of $(date -u +%F)" \
+              --notes "Topographic maps of whole countries for My Training Compass's Navigate. Norway: © Kartverket (CC BY 4.0). Contour lines: Terrain Tiles' heights (Mapzen, on AWS; sources include SRTM, GMTED2010 and national elevation models). See LICENSE."
+          fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false # one country that fails does not stop the others
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-python@v5
+        if: matrix.kind == 'contours'
+        with:
+          python-version: "3.12"
+      - name: Make the map
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          KIND: ${{ matrix.kind }}
+          ID: ${{ matrix.id }}
+          TID: ${{ matrix.tid }}
+          NAME: ${{ matrix.name }}
+          NE: ${{ matrix.ne }}
+          ADM1: ${{ matrix.adm1 }}
+          AREA: ${{ matrix.area }}
+          CODE: ${{ matrix.code }}
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/w"; mkdir -p "$W/out" "$W/entry"
+          javac -nowarn -d "$W/topo" $(find tools/topo/src -name '*.java') tools/topo/BuildTopo.java
+          if [ "$KIND" = contours ]; then
+            python -m pip install --quiet shapely==2.1.1
+            # the outline widened 15 km (each elevation tile's ring is in it, so the lines do not stop short of the border)
+            if [ "$ADM1" = "-" ]; then ne_url=https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_countries.geojson; code="$NE"
+            else ne_url=https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_1_states_provinces.geojson; code="$ADM1"; fi
+            curl -fsSL -o "$W/ne.geojson" "$ne_url"
+            python3 scripts/make-region.py "$W/ne.geojson" "$code" "$W/region.geojson" 15
+            java -Xmx6g -cp "$W/topo" BuildTopo contours "$ID" "$NAME" "$NE" "$ADM1" "$AREA" "$W/region.geojson" "$W/out"
+          else
+            java -Xmx6g -cp "$W/topo" BuildTopo kartverket "$CODE" "$W/out"
+          fi
+          f="$W/out/$TID.pmtiles"
+          [ -f "$f" ] || f=$(ls "$W"/out/*.pmtiles | head -1)
+          bytes=$(stat -c %s "$f")
+          if [ "$bytes" -gt $((2 * 1024 * 1024 * 1024 - 1)) ]; then
+            echo "::error::$NAME's topographic map is $bytes bytes, over GitHub's 2 GiB a file"; exit 1
+          fi
+          gh release upload "$TAG" "$f" --repo "$REPO" --clobber
+          cp "$W"/out/*.json "$W/entry/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: entry-${{ matrix.tid }}
+          path: ${{ runner.temp }}/w/entry/*.json
+          retention-days: 3
+
+  publish:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: entry-*
+          path: ${{ runner.temp }}/entries
+      - name: Add them to the catalog and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          n=$(find "$RUNNER_TEMP/entries" -name '*.json' 2>/dev/null | wc -l)
+          if [ "$n" = 0 ]; then echo "::error::no topographic map was made"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/latest"
+          gh release download --repo "$REPO" --pattern catalog.json --dir "$RUNNER_TEMP/latest" 2>/dev/null || true
+          python3 scripts/topo-catalog.py "$RUNNER_TEMP/latest/catalog.json" "$RUNNER_TEMP/entries" "$REPO" "$TAG" "$RUNNER_TEMP/catalog.json"
+          gh release upload "$TAG" "$RUNNER_TEMP/catalog.json" --repo "$REPO" --clobber
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
+          echo "Published $TAG with $n topographic maps"

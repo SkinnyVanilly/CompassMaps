@@ -21,7 +21,7 @@ Country outlines used to cut the files come from Natural Earth (public domain,
 https://www.naturalearthdata.com). They are not part of the map files.
 
 ================================================================================
-2. Everything else in this repository (scripts, workflow, README, countries.json)
+2. Everything else in this repository (scripts, workflow, README, countries.json), except tools/topo/ (part 3)
 ================================================================================
 
 MIT License
@@ -45,3 +45,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+================================================================================
+3. The topographic maps: tools/topo/ and the topo-*.pmtiles files
+================================================================================
+
+tools/topo/ is code from CompassBridge (https://github.com/SkinnyVanilly/CompassBridge), copied
+unchanged under src/, with tools/topo/BuildTopo.java around it. It is licensed under the GNU
+Affero General Public License, version 3 (tools/topo/LICENSE).
+
+The topographic map files (ids starting "topo-") hold:
+- topo-no-*: Norway's N50 map data and its foot routes (Turrutebasen), © Kartverket, under
+  Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/). Keep the
+  notice "© Kartverket".
+- topo-contours-*: contour lines traced from Terrain Tiles' heights (Mapzen, on Amazon's open
+  data; sources include SRTM, GMTED2010 and national elevation models,
+  https://github.com/tilezen/joerd/blob/master/docs/attribution.md). Keep that notice.
