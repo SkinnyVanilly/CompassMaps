@@ -15,7 +15,7 @@ NE1_URL="https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/g
 MAX_ASSET=$((2 * 1024 * 1024 * 1024 - 1)) # GitHub release files must be under 2 GiB
 
 mkdir -p "$WORK/regions" "$WORK/out"
-rm -rf "$WORK/prev"
+rm -rf "$WORK/prev" "$WORK/prev-latest"
 
 # The newest Protomaps world build (OpenStreetMap data, ODbL)
 BUILD_KEY=$(curl -fsS https://build-metadata.protomaps.dev/builds.json | python3 -c 'import json,sys; print(json.load(sys.stdin)[-1]["key"])')
@@ -38,6 +38,9 @@ if [ "$DRY_RUN" != 1 ]; then
     echo "Release $TAG already exists: adding / replacing files in it"
     rm -rf "$WORK/prev"; mkdir -p "$WORK/prev"
     gh release download "$TAG" --repo "$REPO" --pattern catalog.json --dir "$WORK/prev" 2>/dev/null || true
+    # and the latest release's list (the topographic maps' build, build-topo.yml, publishes its own release): kept too
+    mkdir -p "$WORK/prev-latest"
+    gh release download --repo "$REPO" --pattern catalog.json --dir "$WORK/prev-latest" 2>/dev/null || true
   else
     # a new release: the files of the latest one stay in the list (a run that builds only some files must not drop the others;
     # their entries keep their own url and dataDate) until a later run makes them anew
@@ -111,11 +114,12 @@ done
 [ "$DRY_RUN" = 1 ] && exit 0
 
 # catalog.json: what the app lists (fetched from releases/latest/download/catalog.json)
-python3 - "$ENTRIES" "$DATA_DATE" "$TAG" "$WORK/out/catalog.json" "$WORK/prev/catalog.json" <<'PY'
+python3 - "$ENTRIES" "$DATA_DATE" "$TAG" "$WORK/out/catalog.json" "$WORK/prev/catalog.json" "$WORK/prev-latest/catalog.json" <<'PY'
 import json, os, sys, datetime
 by_id = {}
-if os.path.exists(sys.argv[5]):  # a re-run that built only some files keeps the others in the list
-    for e in json.load(open(sys.argv[5])).get("files", []): by_id[e["id"]] = e
+for prev in (sys.argv[6], sys.argv[5]):  # a re-run that built only some files keeps the others in the list (the latest's, then this tag's)
+    if os.path.exists(prev):
+        for e in json.load(open(prev)).get("files", []): by_id[e["id"]] = e
 for l in open(sys.argv[1]):
     if l.strip():
         e = json.loads(l); by_id[e["id"]] = e
