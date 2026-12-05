@@ -63,9 +63,14 @@ public final class Region {
         return out;
     }
 
+    /** How far off an outline a place still counts as that country's (km): Natural Earth's 1:50m outlines leave out small islands. */
+    public static final double NEAR_KM = 25;
+
     /**
-     * The country whose outline holds the point (0.13.0, the one map card: "Where?" gives a place, the card names its country), or null
-     * (at sea, or outside every outline). Outer rings count, holes do not; when outlines overlap (Natural Earth's are 1:10m) the first wins.
+     * The country whose outline holds the point (0.13.0, the one map card: "Where?" gives a place, the card names its country), or else
+     * the country whose outline comes nearest within NEAR_KM (0.13.1: 1:50m outlines leave out islands such as Tromsøya, so Tromsø,
+     * 69.66, 18.97, was "in no country's outline (at sea?)"; Norway's coast there is 2.5 km off), or null (at sea, or far from every
+     * outline). Outer rings count, holes do not; when outlines overlap the first wins.
      */
     public static Country countryAt(List<Country> all, double lat, double lon) {
         for (Country c : all) {
@@ -78,7 +83,29 @@ public final class Region {
                 if (!hole) return c;
             }
         }
-        return null;
+        Country best = null;
+        double bestKm = NEAR_KM, k = Math.cos(Math.toRadians(lat)), padLat = NEAR_KM / 111.2, padLon = padLat / Math.max(0.01, k);
+        for (Country c : all) {
+            double[] b = c.box();
+            if (lon < b[0] - padLon || lon > b[2] + padLon || lat < b[1] - padLat || lat > b[3] + padLat) continue;
+            for (List<double[]> poly : c.polygons) for (double[] r : poly) {
+                double d = ringKm(r, lon, lat, k);
+                if (d <= bestKm) { bestKm = d; best = c; }
+            }
+        }
+        return best;
+    }
+
+    /** The shortest distance (km) from the point to a ring's edges, on a flat map at the point's latitude (k = cos(lat); fine for 25 km). */
+    static double ringKm(double[] r, double x, double y, double k) {
+        double best = Double.MAX_VALUE;
+        int n = r.length / 2;
+        for (int i = 0, j = n - 1; i < n; j = i++) {
+            double ax = (r[2 * j] - x) * k, ay = r[2 * j + 1] - y, bx = (r[2 * i] - x) * k, by = r[2 * i + 1] - y, dx = bx - ax, dy = by - ay;
+            double len = dx * dx + dy * dy, t = len == 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len));
+            best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+        }
+        return best * 111.2;
     }
 
     /** Ray casting on a ring {lon, lat, …}. */
