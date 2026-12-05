@@ -106,8 +106,33 @@ public final class Kartverket {
         body.put("email", ""); body.put("orderLines", lines);
         Map<String, String> h = headers(); h.put("Content-Type", "application/json");
         Http.Response r = http.send("POST", API + "order", h, Json.write(body).getBytes(StandardCharsets.UTF_8));
+        if (r.status == 429 || r.status >= 500) throw new NotReady("Kartverket's download service answered HTTP " + r.status);
         if (!r.ok()) throw new IOException("Kartverket's download service answered HTTP " + r.status);
         return parseOrder(r.text());
+    }
+
+    /** An answer worth asking again a little later: no file ready yet, or HTTP 429 / 5xx. */
+    public static final class NotReady extends IOException { NotReady(String m) { super(m); } }
+
+    /**
+     * While many orders come at once Kartverket sometimes answers one without a ready file (CompassMaps' build of 5 Dec 2026: Finnmark,
+     * Møre og Romsdal and Vestland stopped at their first municipality with "no file ready", and the same orders were ready minutes
+     * later). So an order is asked again after these waits (7.75 minutes in all) before the map gives up.
+     */
+    static final long[] ORDER_WAITS_MS = { 15_000, 30_000, 60_000, 120_000, 240_000 };
+    interface Sleeper { void sleep(long ms) throws InterruptedException; }
+    static Sleeper sleeper = Thread::sleep;
+
+    static List<String> orderPatiently(Http http, String uuid, String kommune, AreaMap.Progress p) throws IOException {
+        for (int i = 0; ; i++) {
+            try { return order(http, uuid, kommune); }
+            catch (NotReady e) {
+                if (i >= ORDER_WAITS_MS.length) throw e;
+                if (p.stopped()) throw new InterruptedIOException("stopped");
+                try { sleeper.sleep(ORDER_WAITS_MS[i]); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); throw new InterruptedIOException("stopped"); }
+                if (p.stopped()) throw new InterruptedIOException("stopped");
+            }
+        }
     }
 
     static List<String> parseOrder(String json) throws IOException {
@@ -118,7 +143,7 @@ public final class Kartverket {
             String url = Json.str(m, "downloadUrl"), st = Json.str(m, "status");
             if (url != null && url.startsWith(API) && "ReadyForDownload".equals(st)) urls.add(url);
         }
-        if (urls.isEmpty()) throw new IOException("Kartverket has no file ready for this area");
+        if (urls.isEmpty()) throw new NotReady("Kartverket has no file ready for this area");
         return urls;
     }
 
@@ -133,7 +158,7 @@ public final class Kartverket {
             if (p.stopped()) throw new InterruptedIOException("stopped");
             File z = zipFile(dir, k, uuid);
             if (!z.isFile()) {
-                List<String> urls = order(http, uuid, k.code);
+                List<String> urls = orderPatiently(http, uuid, k.code, p);
                 File part = new File(dir, z.getName() + ".part");
                 MapDownload.Opened o = net.open(urls.get(0), 0);
                 try {
