@@ -66,6 +66,22 @@ public final class Kartverket {
         return parseAreas(r.text());
     }
 
+    /**
+     * The municipalities a dataset has at all, or null when the list could not be read (then every one is asked for). Turrutebasen
+     * (the marked foot routes) has none for a few: Hasvik, Sula, Smøla and Fedje (5 Dec 2026), and an order for one of them answers
+     * with no file, ever: that is what stopped Finnmark, Møre og Romsdal and Vestland in CompassMaps' build (asked again for 8 minutes,
+     * then given up), not a busy service.
+     */
+    static java.util.Set<String> listedMunicipalities(Http http, String uuid) {
+        try {
+            Http.Response r = http.send("GET", API + "codelists/area/" + uuid, headers(), null);
+            if (!r.ok()) return null;
+            java.util.Set<String> out = new java.util.HashSet<>();
+            for (Area a : parseAreas(r.text())) if (!a.county()) out.add(a.code);
+            return out.isEmpty() ? null : out;
+        } catch (IOException | RuntimeException e) { return null; } // an unreadable list: every municipality is asked for, as before
+    }
+
     public static List<Area> parseAreas(String json) {
         List<Area> out = new ArrayList<>();
         List<Object> a = Json.arr(Json.tryParse(json));
@@ -149,13 +165,17 @@ public final class Kartverket {
 
     /**
      * Fetches what is not in dir yet: for each municipality N50 and the foot routes (a zip each; a finished one is renamed from
-     * .part, so a cut-off download starts that file again). Progress: "fetch" (files done of all).
+     * .part, so a cut-off download starts that file again; no foot-route file for a municipality Turrutebasen does not have).
+     * Progress: "fetch" (files done of all).
      */
     public static void fetch(Http http, MapDownload.Net net, List<Area> kommuner, File dir, AreaMap.Progress p) throws IOException {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("could not keep Kartverket's files on the phone");
-        int total = kommuner.size() * 2, done = 0;
+        java.util.Set<String> withTrails = listedMunicipalities(http, TUR); // a municipality with no marked foot routes: N50 alone
+        int total = 0, done = 0;
+        for (Area k : kommuner) total += hasTrails(withTrails, k) ? 2 : 1;
         for (Area k : kommuner) for (String uuid : new String[] { N50, TUR }) {
             if (p.stopped()) throw new InterruptedIOException("stopped");
+            if (TUR.equals(uuid) && !hasTrails(withTrails, k)) continue;
             File z = zipFile(dir, k, uuid);
             if (!z.isFile()) {
                 List<String> urls = orderPatiently(http, uuid, k.code, p);
@@ -174,6 +194,8 @@ public final class Kartverket {
         }
     }
 
+    static boolean hasTrails(java.util.Set<String> withTrails, Area k) { return withTrails == null || withTrails.contains(k.code); }
+
     static File zipFile(File dir, Area k, String uuid) { return new File(dir, k.code + (N50.equals(uuid) ? "-n50" : "-tur") + ".zip"); }
 
     /** Reads every municipality's GML into tiler (names last). */
@@ -182,6 +204,7 @@ public final class Kartverket {
         int total = kommuner.size(), done = 0;
         for (Area k : kommuner) {
             for (String uuid : new String[] { N50, TUR }) {
+                if (TUR.equals(uuid) && !zipFile(dir, k, uuid).isFile()) continue; // no marked foot routes there (fetch left it out)
                 try (ZipInputStream zin = new ZipInputStream(new FileInputStream(zipFile(dir, k, uuid)))) {
                     ZipEntry e;
                     while ((e = zin.getNextEntry()) != null) {
